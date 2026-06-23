@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>llm-inference-lab — Local LLM Inference Ops Lab — Overview</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --accent:#6c8aff; --accent2:#2ecc71;
+          --text:#e6e6e6; --muted:#9aa4b2; --border:#2a2f3a; --warn:#f5a623; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+         background:var(--bg); color:var(--text); line-height:1.6; }
+  .wrap { max-width:920px; margin:0 auto; padding:40px 24px 80px; }
+  h1 { font-size:2.2rem; margin:0 0 4px; }
+  h1 .gpu { color:var(--accent); }
+  .tag { display:inline-block; font-size:.75rem; background:#283a6b; color:#dbeafe;
+         padding:2px 10px; border-radius:999px; margin-right:6px; margin-bottom:4px; }
+  .lead { color:var(--muted); font-size:1.1rem; margin:12px 0 32px; }
+  h2 { margin-top:40px; border-bottom:1px solid var(--border); padding-bottom:8px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px;
+          padding:20px 24px; margin:16px 0; }
+  table { width:100%; border-collapse:collapse; margin:12px 0; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { color:var(--accent); font-weight:600; }
+  code { background:#11141a; padding:2px 6px; border-radius:5px; font-size:.9em; }
+  pre { background:#11141a; border:1px solid var(--border); border-radius:8px;
+        padding:14px 16px; overflow-x:auto; font-size:.85rem; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; }
+  .pill { font-size:.85rem; color:var(--muted); }
+  .flow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:12px 0; }
+  .flow .box { background:#11141a; border:1px solid var(--border); border-radius:8px;
+               padding:8px 12px; font-size:.85rem; }
+  .flow .arr { color:var(--accent); font-weight:700; }
+  .ok { color:var(--accent2); font-weight:700; }
+  .warn { color:var(--warn); font-weight:700; }
+  ul { margin:8px 0; } li { margin:4px 0; }
+  .stage-num { display:inline-block; width:1.6em; height:1.6em; line-height:1.6em; text-align:center;
+               background:var(--accent); color:#0f1115; border-radius:50%; font-weight:700; margin-right:8px; }
+  .footer { margin-top:48px; color:var(--muted); font-size:.85rem; text-align:center; }
+  .footer a { color:var(--accent); text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span class="gpu">▮</span> llm-inference<span class="gpu">-</span>lab</h1>
+  <div>
+    <span class="tag">Python 3.11</span>
+    <span class="tag">llama.cpp · Vulkan</span>
+    <span class="tag">Intel Arc 140T · 16GB</span>
+    <span class="tag">FastAPI · httpx · uvicorn</span>
+    <span class="tag">OpenAI-compatible API</span>
+    <span class="tag">RunPod · vLLM</span>
+  </div>
+  <p class="lead">
+    A hands-on local LLM inference <em>operations</em> lab for an Intel Arc Windows machine.
+    Three standalone Python scripts answer three operational questions about serving a GGUF
+    model locally, in order — and each stage's finding feeds the next.
+  </p>
+
+  <h2>What this project does</h2>
+  <div class="card">
+    <div class="grid">
+      <div><strong>Goal</strong><div class="pill">Find the config that works on Intel Arc, measure how much concurrency it takes, then enforce that capacity as admission-control policy.</div></div>
+      <div><strong>Model</strong><div class="pill">Qwen2.5-7B-Instruct-Q4_K_M.gguf (~4.7GB), served by llama.cpp.</div></div>
+      <div><strong>Backend</strong><div class="pill">llama.cpp selects Vulkan on this machine — the fast path. SYCL / partial-offload is the "slowness cliff" the lab hunts.</div></div>
+      <div><strong>Hardware</strong><div class="pill">Intel Core Ultra 7 255H + Arc 140T GPU (16GB), Windows 11.</div></div>
+    </div>
+  </div>
+
+  <h2>The three stages</h2>
+  <div class="card">
+    <p><span class="stage-num">1</span><strong>sweep.py — what config actually works here?</strong></p>
+    <p class="pill">Sweeps GPU-offload fraction × context size against a fixed engine. Probes which backend was actually selected (Vulkan/CPU/SYCL) so a silent CPU fallback is visible. A hard-timeout canary (<code>CANARY_TIMEOUT_S = 45</code>) on a trivial "1+1" prompt marks pathologically slow configs <code>FAIL_TIMEOUT</code> instead of hanging the sweep — <strong>the timeout is the feature.</strong> Writes <code>sweep_*.csv</code>, best config on top.</p>
+    <p style="margin-top:18px;"><span class="stage-num">2</span><strong>loadgen.py — how much concurrency can it take?</strong></p>
+    <p class="pill">Closed-loop generator (N persistent workers, real concurrency never exceeds N) that finds the <strong>knee</strong> — where adding a request degrades tail latency faster than it adds throughput. The knee is read from <strong>TTFT p99, not throughput</strong> (throughput keeps rising past the usable point). Streams so TTFT is true time-to-first-token; warmup completions discarded. Writes <code>loadgen_*.csv</code>.</p>
+    <p style="margin-top:18px;"><span class="stage-num">3</span><strong>gateway.py — enforce the knee as policy.</strong></p>
+    <p class="pill">Admission-control reverse proxy. Turns the measured knee into pass / queue / reject (429) zones in front of the server, preserving SSE streaming token-by-token. Exposes <code>/gateway/metrics</code> for live in-flight / queue / admission stats.</p>
+  </div>
+
+  <h2>Consumer agents</h2>
+  <div class="card">
+    <p>Beyond the three-stage pipeline, small agents <em>use</em> an OpenAI-compatible endpoint (local llama.cpp or a remote RunPod vLLM server) to do real work:</p>
+    <p style="margin-top:12px;"><strong>summarize.py — 5-point summary agent.</strong></p>
+    <p class="pill">Reads text from <code>--file</code>, an inline arg, or stdin; sends it to the endpoint and prints a clean 5-point numbered list. Endpoint resolves by precedence <code>--base-url</code> &gt; <code>RUNPOD_BASE_URL</code> env &gt; <code>localhost:8000</code> default (safe to commit; no live proxy URL hardcoded). Validated against a RunPod <code>qwen3-coder</code> (Qwen3-Coder-30B-A3B-Instruct AWQ 4-bit) pod.</p>
+    <pre>python summarize.py --file article.txt
+python summarize.py --file article.txt --base-url https://&lt;pod&gt;-8000.proxy.runpod.net/v1</pre>
+  </div>
+
+  <h2>Admission-control zones (gateway)</h2>
+  <div class="flow">
+    <span class="box">in-flight ≤ max-inflight → <span class="ok">pass</span></span>
+    <span class="arr">·</span>
+    <span class="box">queue not full → <span class="warn">bounded wait</span></span>
+    <span class="arr">·</span>
+    <span class="box">queue full → <span style="color:#e74c3c;font-weight:700;">429 + Retry-After</span></span>
+  </div>
+
+  <h2>End-to-end workflow</h2>
+  <div class="card">
+    <pre># 1. Find the working config (relaunches the server per combo)
+python sweep.py --engine llamacpp \
+    --model "C:\path\Qwen2.5-7B-Instruct-Q4_K_M.gguf" \
+    --llama-bin "C:\path\llama.cpp\llama-server.exe"
+
+# 2. Start the server at the winning config by hand
+.\llama.cpp\llama-server.exe -m "...gguf" --port 8080 -ngl 99 --ctx-size 8192 --parallel 8
+
+# 3. Find the capacity knee
+python loadgen.py --base-url http://localhost:8080/v1 --model local-model
+
+# 4. (Optional) enforce the knee, then point loadgen at the gateway
+python gateway.py --upstream http://localhost:8080 --port 9000 --max-inflight 8 --max-queue 16
+python loadgen.py --base-url http://localhost:9000/v1 --model local-model</pre>
+  </div>
+
+  <h2>Services &amp; ports</h2>
+  <div class="card">
+    <table>
+      <tr><th>Service</th><th>Port</th><th>Notes</th></tr>
+      <tr><td>llama-server</td><td><code>8080</code></td><td>OpenAI-compatible; started by hand at the winning config</td></tr>
+      <tr><td>gateway</td><td><code>9000</code></td><td>Admission-control passthrough in front of 8080</td></tr>
+    </table>
+  </div>
+
+  <h2>Dependencies</h2>
+  <div class="card">
+    <table>
+      <tr><th>Package</th><th>Version</th><th>Used by</th></tr>
+      <tr><td><code>requests</code></td><td>2.34.2</td><td>sweep.py, loadgen.py, summarize.py</td></tr>
+      <tr><td><code>fastapi</code></td><td>0.136.1</td><td>gateway.py</td></tr>
+      <tr><td><code>httpx</code></td><td>0.28.1</td><td>gateway.py</td></tr>
+      <tr><td><code>uvicorn</code></td><td>0.47.0</td><td>gateway.py</td></tr>
+    </table>
+    <p class="pill">Plus a llama.cpp <code>llama-server.exe</code> build and a GGUF model (neither committed to the repo).</p>
+  </div>
+
+  <h2>Notes &amp; gotchas</h2>
+  <div class="card">
+    <ul>
+      <li><strong class="ok">Local-only</strong> — not deployed to Hetzner. Runs by hand on the Intel Arc Windows machine.</li>
+      <li>Tune <code>-ngl</code> to the model: <code>-ngl 99</code> when launching by hand assumes ≤99 layers; sweep.py uses <code>ngl=999</code> ("all", clamped by llama.cpp).</li>
+      <li>A <code>bench.py</code> referenced in sweep.py's docstring (fixed-config fairness benchmark) does <em>not</em> exist — only the three scripts above are present.</li>
+      <li>Repo (3 scripts + README) is public: <code>github.com/nelsonandreproton/llm-inference-lab</code>. Large binaries and run artifacts (<code>*.gguf</code>, <code>llama.cpp/</code>, <code>*.csv</code>, <code>_llama_log_*.txt</code>) are gitignored.</li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    llm-inference-lab · Local LLM inference ops lab for Intel Arc: sweep → loadgen → gateway ·
+    <a href="file:///C:/dev/index.html">← All Projects</a>
+  </div>
+</div>
+</body>
+</html>

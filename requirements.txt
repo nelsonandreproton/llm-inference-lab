@@ -1,0 +1,10 @@
+# Dependencies for the inference-lab scripts (Python 3.11).
+# Versions pinned to what is installed and working on this machine.
+
+# sweep.py, loadgen.py
+requests==2.34.2
+
+# gateway.py
+fastapi==0.136.1
+httpx==0.28.1
+uvicorn==0.47.0

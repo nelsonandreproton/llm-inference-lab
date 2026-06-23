@@ -1,0 +1,30 @@
+# Models / large binaries (never commit)
+*.gguf
+llama.cpp/
+ipex-ollama/
+ffmpeg-*/
+
+# Run artifacts
+_llama_log_*.txt
+*.csv
+
+# Scratch / test outputs
+sum.txt
+summary.txt
+
+# Secrets / env
+.env
+*_tokens.json
+*_subscribers.json
+storage.json
+
+# Local / instruction files
+CLAUDE.md
+"Nova pasta/"
+"Nova pasta (2)/"
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
